@@ -22,6 +22,16 @@ Add a Browser Source pointing at `https://skeleton.minji.love/obs/` w/ resolutio
 3. Visit `[domain]/twitch/login` and approve. Only `TWITCH_BROADCASTER` can connect.
 4. OBS Browser Source: `[domain]/obs/redeem.html?key=SKELETON_KEY&reward=Summon Skeleton` (`reward` is the reward title or ID, if left out will run on every redemption)
 
+### Native Windows overlay
+
+Download `skeleton.exe` from [Releases](https://github.com/patttterson/skeleton/releases) (needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0); Windows will prompt if it's missing) and run:
+
+```bash
+skeleton.exe "[domain]/obs/redeem.html?key=SKELETON_KEY&reward=Summon Skeleton"
+```
+
+To build: `dotnet publish native -c Release -o out`
+
 If the page ever logs `login revoked` (password change, app disconnected), visit `/twitch/login` again.
 
 ## Build
