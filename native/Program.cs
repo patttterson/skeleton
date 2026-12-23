@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -29,6 +30,17 @@ static class Program
             Console.Error.WriteLine("usage: skeleton.exe \"https://[domain]/obs/redeem.html?key=...&reward=...\"");
             return;
         }
+        var q = HttpUtility.ParseQueryString(new Uri(url).Query);
+        if (q["key"] == null && q["token"] == null)
+        {
+            try
+            {
+                using var pipe = new NamedPipeClientStream(".", Overlay.Pipe, PipeDirection.Out);
+                pipe.Connect(100);
+                return;
+            }
+            catch (TimeoutException) { }
+        }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
         {
@@ -45,6 +57,7 @@ class Overlay(Uri page)
 {
     const double G = 1.2128, DX = -737.6, DY = -25.5;
     const string EventSub = "wss://eventsub.wss.twitch.tv/ws";
+    public const string Pipe = "skeleton";
 
     readonly HttpClient http = new();
     readonly System.Collections.Specialized.NameValueCollection q = HttpUtility.ParseQueryString(page.Query);
@@ -70,7 +83,11 @@ class Overlay(Uri page)
             throw new Exception("can't decode webp - install \"WebP Image Extensions\" from the Microsoft Store");
         }
         if (Has("once")) RunSkeleton();
-        if (Key != null || Token != null) _ = Connect(EventSub, false);
+        if (Key != null || Token != null)
+        {
+            _ = Connect(EventSub, false);
+            _ = ListenPipe();
+        }
         else if (!Has("once")) throw new Exception("url needs key= or token=");
     }
 
@@ -142,6 +159,7 @@ class Overlay(Uri page)
                 timer.Stop();
                 DestroyWindow(win);
                 GC.Collect();
+                if (Key == null && Token == null) Application.Current.Shutdown();
             }
             else if (t != last) Show(last = t);
         };
@@ -170,6 +188,18 @@ class Overlay(Uri page)
         DeleteObject(dib);
         DeleteDC(mem);
         ReleaseDC(IntPtr.Zero, screen);
+    }
+
+    async Task ListenPipe()
+    {
+        while (true)
+        {
+            using var server = new NamedPipeServerStream(Pipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            await server.WaitForConnectionAsync();
+            Log("triggered locally");
+            RunSkeleton();
+        }
     }
 
     async Task<Auth> GetAuth(bool force)

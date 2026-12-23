@@ -30,6 +30,8 @@ Download `skeleton.exe` from [Releases](https://github.com/patttterson/skeleton/
 skeleton.exe "[domain]/obs/redeem.html?key=SKELETON_KEY&reward=Summon Skeleton"
 ```
 
+Stream Deck: add a System → Open action with `"C:\path\to\skeleton.exe" "[domain]/obs/redeem.html?once"`.
+
 To build: `dotnet publish native -c Release -o out`
 
 If the page ever logs `login revoked` (password change, app disconnected), visit `/twitch/login` again.
