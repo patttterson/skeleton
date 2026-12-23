@@ -24,10 +24,11 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        AttachConsole(-1);
         var url = args.FirstOrDefault(a => a.StartsWith("http")) ?? Environment.GetEnvironmentVariable("SKELETON_URL");
         if (url == null)
         {
-            Console.Error.WriteLine("usage: skeleton.exe \"https://[domain]/obs/redeem.html?key=...&reward=...\"");
+            Fail("usage: skeleton.exe \"https://[domain]/obs/redeem.html?key=...&reward=...\"");
             return;
         }
         var q = HttpUtility.ParseQueryString(new Uri(url).Query);
@@ -45,10 +46,18 @@ static class Program
         app.Startup += async (_, _) =>
         {
             try { await new Overlay(new Uri(url)).Start(); }
-            catch (Exception e) { Console.Error.WriteLine($"skeleton: {e.Message}"); app.Shutdown(1); }
+            catch (Exception e) { Fail(e.Message); app.Shutdown(1); }
         };
         app.Run();
     }
+
+    static void Fail(string msg)
+    {
+        Console.Error.WriteLine($"skeleton: {msg}");
+        MessageBox.Show(msg, "skeleton", MessageBoxButton.OK, MessageBoxImage.Error);
+    }
+
+    [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
 }
 
 record Auth(string AccessToken, string ClientId, string UserId);

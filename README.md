@@ -32,7 +32,7 @@ skeleton.exe "[domain]/obs/redeem.html?key=SKELETON_KEY&reward=Summon Skeleton"
 
 Stream Deck: add a System → Open action with `"C:\path\to\skeleton.exe" "[domain]/obs/redeem.html?once"`.
 
-Open with OBS: download `skeleton.lua` from the same release, add it in OBS under Tools → Scripts, set the exe path and URL, then reload the script. It starts the app minimized with OBS and closes it when OBS exits.
+Open with OBS: download `skeleton.lua` from the same release, add it in OBS under Tools → Scripts, set the exe path and URL, then reload the script. It starts the app in the background with OBS and closes it when OBS exits.
 
 To build: `dotnet publish native -c Release -o out`
 

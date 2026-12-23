@@ -2,8 +2,6 @@ local ffi = require("ffi")
 ffi.cdef [[ void* ShellExecuteA(void* hwnd, const char* op, const char* file, const char* params, const char* dir, int show); ]]
 local shell32 = ffi.load("shell32")
 
-local SW_SHOWMINNOACTIVE = 7
-
 function script_description()
     return "Starts skeleton.exe when OBS opens and closes it when OBS exits. Reload the script after changing settings."
 end
@@ -19,7 +17,7 @@ function script_load(settings)
     local exe = obslua.obs_data_get_string(settings, "exe")
     local url = obslua.obs_data_get_string(settings, "url")
     if exe ~= "" and url ~= "" then
-        shell32.ShellExecuteA(nil, "open", exe, '"' .. url .. '"', nil, SW_SHOWMINNOACTIVE)
+        shell32.ShellExecuteA(nil, "open", exe, '"' .. url .. '"', nil, 0)
     end
 end
 
