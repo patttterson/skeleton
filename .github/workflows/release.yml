@@ -16,6 +16,6 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: dotnet publish native -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out
-      - run: gh release create ${{ github.ref_name }} out/skeleton.exe --generate-notes
+      - run: gh release create ${{ github.ref_name }} out/skeleton.exe native/skeleton.lua --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
