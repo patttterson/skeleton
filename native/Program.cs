@@ -82,6 +82,7 @@ class Overlay(Uri page)
         if (Key != null || Token != null)
         {
             _ = Connect(EventSub, false);
+            if (Sound.Any) ShowToObs();
             var ui = Dispatcher.CurrentDispatcher;
             _ = Task.Run(() => Local.Listen((int)Opt("port", 4477), () => ui.BeginInvoke(RunEverywhere)));
         }
@@ -146,6 +147,7 @@ class Overlay(Uri page)
         }
 
         var fps = Opt("fps", 40);
+        Sound.Run(steps.Select(s => s.frame).ToList(), fps, Opt("volume", 0.5));
         var sw = Stopwatch.StartNew();
         var last = 0;
         var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(1) };
@@ -202,6 +204,9 @@ class Overlay(Uri page)
         if (!UpdateLayeredWindow(hwnd, IntPtr.Zero, ref pos, ref size, f.dc, ref origin, 0, ref blend, ULW_ALPHA))
             Log($"draw failed (win32 error {Marshal.GetLastWin32Error()})");
     }
+
+    static void ShowToObs() => ShowWindow(CreateWindowEx(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+        "STATIC", "skeleton", WS_POPUP, -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero), SW_SHOWNOACTIVATE);
 
     void RunEverywhere()
     {

@@ -34,6 +34,8 @@ Stream Deck: while `skeleton.exe` is running, add a System → Website action wi
 
 Open with OBS: download `skeleton.lua` from the same release, add it in OBS under Tools → Scripts, set the exe path and URL, then reload the script. It starts the app in the background with OBS and closes it when OBS exits.
 
+Sound: it plays a random footstep each time a foot lands, panned to where the skeleton is. `&volume=0.5` sets the volume (0 to 1). To use your own, put 16-bit `.wav` files in a `sounds` folder next to `skeleton.exe`, or replace the ones in `native/sounds` and rebuild. To hear it on stream, add an Application Audio Capture source in OBS and pick `[skeleton.exe]: skeleton`.
+
 To build: `dotnet publish native -c Release -o out`
 
 If the page ever logs `login revoked` (password change, app disconnected), visit `/twitch/login` again.

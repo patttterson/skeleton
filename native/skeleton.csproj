@@ -6,4 +6,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>skeleton</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="sounds/*.wav" />
+  </ItemGroup>
 </Project>
