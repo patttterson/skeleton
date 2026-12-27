@@ -30,7 +30,7 @@ Download `skeleton.exe` from [Releases](https://github.com/patttterson/skeleton/
 skeleton.exe "[domain]/obs/redeem.html?key=SKELETON_KEY&reward=Summon Skeleton"
 ```
 
-Stream Deck: add a System → Open action with `"C:\path\to\skeleton.exe" "[domain]/obs/redeem.html?once"`.
+Stream Deck: while `skeleton.exe` is running, add a System → Website action with `http://127.0.0.1:4477/run` and tick "GET request in background". It runs on your monitor and on stream (needs OBS's WebSocket server on, under Tools → WebSocket Server Settings).
 
 Open with OBS: download `skeleton.lua` from the same release, add it in OBS under Tools → Scripts, set the exe path and URL, then reload the script. It starts the app in the background with OBS and closes it when OBS exits.
 
