@@ -1,6 +1,8 @@
 const script = [...document.scripts].find((s) => s.src === import.meta.url);
 const opt = (name, def) => Number(script?.dataset[name] ?? def);
-const frames = Array.from({ length: 33 }, (_, i) => new URL(`frames/frame_${i}.webp`, import.meta.url).href);
+const load = (name) => Object.assign(new Image(), { src: new URL(`frames/${name}.webp`, import.meta.url).href });
+const frames = Array.from({ length: 33 }, (_, i) => load(`frame_${i}`));
+const mids = Array.from({ length: 32 }, (_, i) => load(`mid_${i}`));
 
 const G = 1.2128;
 const DX = -737.6;
@@ -26,35 +28,42 @@ function planRun(W, V) {
 	for (let k = 0; k < n; k++) for (let i = 14; i < 24; i++) seq.push([i, k]);
 	for (let i = 14; i < 33; i++) seq.push([i, n]);
 
-	return seq.map(([i, k]) => {
+	return seq.flatMap(([i, k], t) => {
 		const gk = G ** k;
 		const sk = (gk - 1) / (G - 1);
-		return { src: frames[i], scale: s * gk, x: ox + s * DX * sk, y: oy + s * DY * sk };
+		const at = { scale: s * gk, x: ox + s * DX * sk, y: oy + s * DY * sk };
+		const next = seq[t + 1]?.[0];
+		if (!next) return [{ img: frames[i], ...at }];
+		return [{ img: frames[i], ...at }, { img: mids[next < i ? 0 : i], ...at }];
 	});
 }
 
 function runSkeleton() {
 	const steps = planRun(innerWidth, innerHeight);
-	const img = document.createElement('img');
-	img.alt = '';
-	img.style.cssText = `position:fixed;top:0;left:0;z-index:${opt('z', -10)};width:1280px;max-width:none;transform-origin:top left;pointer-events:none`;
-	let tick = 0;
-	const show = () => {
-		const s = steps[tick];
-		img.src = s.src;
-		img.style.transform = `translate(${s.x}px, ${s.y}px) scale(${s.scale})`;
+	const canvas = document.createElement('canvas');
+	canvas.width = 1280;
+	canvas.height = 530;
+	canvas.style.cssText = `position:fixed;top:0;left:0;z-index:${opt('z', -10)};width:1280px;max-width:none;transform-origin:top left;pointer-events:none`;
+	const ctx = canvas.getContext('2d');
+	const rate = (opt('fps', 40) * 2) / 1000;
+	let start;
+	let last = -1;
+	const draw = (now) => {
+		start ??= now;
+		const tick = Math.round((now - start) * rate);
+		if (tick >= steps.length) return canvas.remove();
+		if (tick !== last) {
+			const { img, x, y, scale } = steps[(last = tick)];
+			ctx.clearRect(0, 0, 1280, 530);
+			if (img.complete && img.naturalWidth) ctx.drawImage(img, 0, 0);
+			canvas.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+		}
+		requestAnimationFrame(draw);
 	};
-	show();
-	document.body.append(img);
-	const timer = setInterval(() => {
-		if (++tick >= steps.length) {
-			clearInterval(timer);
-			img.remove();
-		} else show();
-	}, 1000 / opt('fps', 40));
+	document.body.append(canvas);
+	requestAnimationFrame(draw);
 }
 
-for (const src of frames) new Image().src = src;
 window.runSkeleton = runSkeleton;
 setInterval(() => {
 	if (Math.random() < opt('chance', 1 / 1000)) runSkeleton();

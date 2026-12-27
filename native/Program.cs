@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -58,7 +59,7 @@ class Overlay(Uri page)
     readonly HttpClient http = new();
     readonly System.Collections.Specialized.NameValueCollection q = HttpUtility.ParseQueryString(page.Query);
     readonly string origin = page.GetLeftPart(UriPartial.Authority);
-    byte[][] frames = [];
+    Pose[] poses = [];
     ClientWebSocket? current;
     int keepalive = 30;
 
@@ -72,8 +73,9 @@ class Overlay(Uri page)
 
     public async Task Start()
     {
-        frames = await Task.WhenAll(Enumerable.Range(0, 33).Select(i => http.GetByteArrayAsync($"{origin}/frames/frame_{i}.webp")));
-        try { Decode(0, 1280); }
+        var names = Enumerable.Range(0, 33).Select(i => $"frame_{i}").Concat(Enumerable.Range(0, 32).Select(i => $"mid_{i}"));
+        var files = await Task.WhenAll(names.Select(n => http.GetByteArrayAsync($"{origin}/frames/{n}.webp")));
+        try { poses = files.Select(Decode).ToArray(); }
         catch (NotSupportedException)
         {
             throw new Exception("can't decode webp - install \"WebP Image Extensions\" from the Microsoft Store");
@@ -89,16 +91,17 @@ class Overlay(Uri page)
         else if (!Has("once")) throw new Exception("url needs key= or token=");
     }
 
-    BitmapSource Decode(int i, int width)
+    static Pose Decode(byte[] webp)
     {
         var bmp = new BitmapImage();
         bmp.BeginInit();
-        bmp.CacheOption = BitmapCacheOption.None;
-        bmp.StreamSource = new MemoryStream(frames[i]);
-        bmp.DecodePixelWidth = Math.Max(1, width);
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.StreamSource = new MemoryStream(webp);
         bmp.EndInit();
-        bmp.Freeze();
-        return bmp;
+        var src = new FormatConvertedBitmap(bmp, PixelFormats.Pbgra32, null, 0);
+        var pixels = new byte[src.PixelWidth * src.PixelHeight * 4];
+        src.CopyPixels(pixels, src.PixelWidth * 4, 0);
+        return Pose.Crop(pixels, src.PixelWidth, src.PixelHeight);
     }
 
     List<(int frame, double scale, double x, double y)> PlanRun(double W, double V)
@@ -123,11 +126,15 @@ class Overlay(Uri page)
         for (int k = 0; k < n; k++) for (int i = 14; i < 24; i++) seq.Add((i, k));
         for (int i = 14; i < 33; i++) seq.Add((i, n));
 
-        return seq.Select(t =>
+        return seq.SelectMany((t, n) =>
         {
             var gk = Math.Pow(G, t.k);
             var sk = (gk - 1) / (G - 1);
-            return (t.i, s * gk, ox + s * DX * sk, oy + s * DY * sk);
+            var step = (frame: t.i, s * gk, ox + s * DX * sk, oy + s * DY * sk);
+            if (n + 1 == seq.Count) return new[] { step };
+            var between = step;
+            between.frame = 33 + (seq[n + 1].i < t.i ? 0 : t.i);
+            return new[] { step, between };
         }).ToList();
     }
 
@@ -136,72 +143,77 @@ class Overlay(Uri page)
         double W = SystemParameters.PrimaryScreenWidth, V = SystemParameters.PrimaryScreenHeight;
         var dpi = GetSystemMetrics(SM_CXSCREEN) / W;
         var steps = PlanRun(W, V);
-        running++;
+        var fps = Opt("fps", 40);
+        var images = steps.Select(s => new Placed(poses[s.frame], s.scale * dpi, s.x * dpi, s.y * dpi,
+            (int)Math.Round(W * dpi), (int)Math.Round(V * dpi))).ToArray();
+        new Thread(() =>
+        {
+            Animate(images, fps * 2, () => Sound.Run(steps.Where((_, i) => i % 2 == 0).Select(s => s.frame).ToList(), fps, Opt("volume", 0.5)));
+            if (Key == null && Token == null) Application.Current.Dispatcher.BeginInvoke(() => Application.Current.Shutdown());
+        }) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
+    }
 
+    static void Animate(Placed[] images, double rate, Action started)
+    {
+        const int Ahead = 10;
+        int width = images.Max(i => i.W), height = images.Max(i => i.H);
         var win = CreateWindowEx(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
             "STATIC", "skeleton", WS_POPUP, 0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-        void Show(int t)
-        {
-            var (frame, scale, x, y) = steps[t];
-            Present(win, Frame(frame, (int)Math.Round(1280 * scale * dpi)), (int)Math.Round(x * dpi), (int)Math.Round(y * dpi));
-        }
-
-        var fps = Opt("fps", 40);
-        Sound.Run(steps.Select(s => s.frame).ToList(), fps, Opt("volume", 0.5));
-        var sw = Stopwatch.StartNew();
-        var last = 0;
-        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(1) };
-        timer.Tick += (_, _) =>
-        {
-            var t = (int)(sw.Elapsed.TotalSeconds * fps);
-            if (t >= steps.Count)
-            {
-                timer.Stop();
-                DestroyWindow(win);
-                if (--running == 0) ClearCache();
-                if (Key == null && Token == null) Application.Current.Shutdown();
-            }
-            else if (t != last) Show(last = t);
-        };
-        Show(0);
-        ShowWindow(win, SW_SHOWNOACTIVATE);
-        timer.Start();
-    }
-
-    readonly Dictionary<(int frame, int width), (IntPtr dc, IntPtr bmp, IntPtr old, int w, int h)> cache = new();
-    int running;
-
-    (IntPtr dc, IntPtr bmp, IntPtr old, int w, int h) Frame(int i, int width)
-    {
-        if (cache.TryGetValue((i, width), out var f)) return f;
-        var src = new FormatConvertedBitmap(Decode(i, width), PixelFormats.Pbgra32, null, 0);
-        int w = src.PixelWidth, h = src.PixelHeight;
-        var info = new BITMAPINFOHEADER { biSize = 40, biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
+        var info = new BITMAPINFOHEADER { biSize = 40, biWidth = width, biHeight = -height, biPlanes = 1, biBitCount = 32 };
         var dc = CreateCompatibleDC(IntPtr.Zero);
         var bmp = CreateDIBSection(dc, ref info, 0, out var bits, IntPtr.Zero, 0);
-        src.CopyPixels(Int32Rect.Empty, bits, w * h * 4, w * 4);
-        return cache[(i, width)] = (dc, bmp, SelectObject(dc, bmp), w, h);
-    }
+        var old = SelectObject(dc, bmp);
 
-    void ClearCache()
-    {
-        foreach (var f in cache.Values)
+        var ready = new Task<byte[]>[images.Length];
+        var queued = 0;
+        void Prepare(int until)
         {
-            SelectObject(f.dc, f.old);
-            DeleteObject(f.bmp);
-            DeleteDC(f.dc);
+            for (; queued < Math.Min(until, images.Length); queued++)
+            {
+                var image = images[queued];
+                ready[queued] = Task.Run(image.Render);
+            }
         }
-        cache.Clear();
-        GC.Collect();
+
+        void Show(int i)
+        {
+            var (image, pixels) = (images[i], ready[i].Result);
+            for (int y = 0; y < image.H; y++)
+                Marshal.Copy(pixels, y * image.W * 4, bits + y * width * 4, image.W * 4);
+            ArrayPool<byte>.Shared.Return(pixels);
+            Present(win, dc, image);
+        }
+
+        Prepare(Ahead);
+        Show(0);
+        ShowWindow(win, SW_SHOWNOACTIVATE);
+        started();
+        var sw = Stopwatch.StartNew();
+        var last = 0;
+        while (true)
+        {
+            var now = (int)(sw.Elapsed.TotalSeconds * rate);
+            if (now >= images.Length) break;
+            Prepare(now + Ahead);
+            var newest = now;
+            while (newest > last && !ready[newest].IsCompleted) newest--;
+            if (newest > last) Show(last = newest);
+            while (PeekMessage(out var msg, IntPtr.Zero, 0, 0, 1)) DispatchMessage(ref msg);
+            if (DwmFlush() != 0) Thread.Sleep(1);
+        }
+        DestroyWindow(win);
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
     }
 
-    static void Present(IntPtr hwnd, (IntPtr dc, IntPtr bmp, IntPtr old, int w, int h) f, int x, int y)
+    static void Present(IntPtr hwnd, IntPtr dc, Placed image)
     {
-        var pos = new POINT(x, y);
-        var size = new POINT(f.w, f.h);
+        var pos = new POINT(image.X, image.Y);
+        var size = new POINT(image.W, image.H);
         var origin = new POINT(0, 0);
         var blend = new BLENDFUNCTION { SourceConstantAlpha = 255, AlphaFormat = AC_SRC_ALPHA };
-        if (!UpdateLayeredWindow(hwnd, IntPtr.Zero, ref pos, ref size, f.dc, ref origin, 0, ref blend, ULW_ALPHA))
+        if (!UpdateLayeredWindow(hwnd, IntPtr.Zero, ref pos, ref size, dc, ref origin, 0, ref blend, ULW_ALPHA))
             Log($"draw failed (win32 error {Marshal.GetLastWin32Error()})");
     }
 
@@ -343,6 +355,12 @@ class Overlay(Uri page)
     }
     [DllImport("user32.dll", SetLastError = true)] static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref POINT psize, IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    [StructLayout(LayoutKind.Sequential)]
+    struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public POINT pt; public uint extra; }
+
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    [DllImport("user32.dll", EntryPoint = "PeekMessageW")] static extern bool PeekMessage(out MSG msg, IntPtr hwnd, uint min, uint max, uint remove);
+    [DllImport("user32.dll", EntryPoint = "DispatchMessageW")] static extern IntPtr DispatchMessage(ref MSG msg);
     [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
