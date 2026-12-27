@@ -95,7 +95,7 @@ class Overlay(Uri page)
         if (Key != null || Token != null)
         {
             _ = Connect(EventSub, false);
-            _ = ListenPipe();
+            ListenPipe();
         }
         else if (!Has("once")) throw new Exception("url needs key= or token=");
     }
@@ -104,7 +104,7 @@ class Overlay(Uri page)
     {
         var bmp = new BitmapImage();
         bmp.BeginInit();
-        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.CacheOption = BitmapCacheOption.None;
         bmp.StreamSource = new MemoryStream(frames[i]);
         bmp.DecodePixelWidth = Math.Max(1, width);
         bmp.EndInit();
@@ -147,13 +147,14 @@ class Overlay(Uri page)
         double W = SystemParameters.PrimaryScreenWidth, V = SystemParameters.PrimaryScreenHeight;
         var dpi = GetSystemMetrics(SM_CXSCREEN) / W;
         var steps = PlanRun(W, V);
+        running++;
 
         var win = CreateWindowEx(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
             "STATIC", "skeleton", WS_POPUP, 0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         void Show(int t)
         {
             var (frame, scale, x, y) = steps[t];
-            Present(win, Decode(frame, (int)Math.Round(1280 * scale * dpi)), (int)Math.Round(x * dpi), (int)Math.Round(y * dpi));
+            Present(win, Frame(frame, (int)Math.Round(1280 * scale * dpi)), (int)Math.Round(x * dpi), (int)Math.Round(y * dpi));
         }
 
         var fps = Opt("fps", 40);
@@ -167,7 +168,7 @@ class Overlay(Uri page)
             {
                 timer.Stop();
                 DestroyWindow(win);
-                GC.Collect();
+                if (--running == 0) ClearCache();
                 if (Key == null && Token == null) Application.Current.Shutdown();
             }
             else if (t != last) Show(last = t);
@@ -177,38 +178,56 @@ class Overlay(Uri page)
         timer.Start();
     }
 
-    static void Present(IntPtr hwnd, BitmapSource src, int x, int y)
+    readonly Dictionary<(int frame, int width), (IntPtr dc, IntPtr bmp, IntPtr old, int w, int h)> cache = new();
+    int running;
+
+    (IntPtr dc, IntPtr bmp, IntPtr old, int w, int h) Frame(int i, int width)
     {
-        var bmp = new FormatConvertedBitmap(src, PixelFormats.Pbgra32, null, 0);
-        int w = bmp.PixelWidth, h = bmp.PixelHeight;
+        if (cache.TryGetValue((i, width), out var f)) return f;
+        var src = new FormatConvertedBitmap(Decode(i, width), PixelFormats.Pbgra32, null, 0);
+        int w = src.PixelWidth, h = src.PixelHeight;
         var info = new BITMAPINFOHEADER { biSize = 40, biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
-        var screen = GetDC(IntPtr.Zero);
-        var mem = CreateCompatibleDC(screen);
-        var dib = CreateDIBSection(mem, ref info, 0, out var bits, IntPtr.Zero, 0);
-        bmp.CopyPixels(Int32Rect.Empty, bits, w * h * 4, w * 4);
-        var old = SelectObject(mem, dib);
-        var pos = new POINT(x, y);
-        var size = new POINT(w, h);
-        var origin = new POINT(0, 0);
-        var blend = new BLENDFUNCTION { SourceConstantAlpha = 255, AlphaFormat = AC_SRC_ALPHA };
-        if (!UpdateLayeredWindow(hwnd, screen, ref pos, ref size, mem, ref origin, 0, ref blend, ULW_ALPHA))
-            Log($"draw failed (win32 error {Marshal.GetLastWin32Error()})");
-        SelectObject(mem, old);
-        DeleteObject(dib);
-        DeleteDC(mem);
-        ReleaseDC(IntPtr.Zero, screen);
+        var dc = CreateCompatibleDC(IntPtr.Zero);
+        var bmp = CreateDIBSection(dc, ref info, 0, out var bits, IntPtr.Zero, 0);
+        src.CopyPixels(Int32Rect.Empty, bits, w * h * 4, w * 4);
+        return cache[(i, width)] = (dc, bmp, SelectObject(dc, bmp), w, h);
     }
 
-    async Task ListenPipe()
+    void ClearCache()
     {
-        while (true)
+        foreach (var f in cache.Values)
         {
-            using var server = new NamedPipeServerStream(Pipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-            await server.WaitForConnectionAsync();
-            Log("triggered locally");
-            RunSkeleton();
+            SelectObject(f.dc, f.old);
+            DeleteObject(f.bmp);
+            DeleteDC(f.dc);
         }
+        cache.Clear();
+        GC.Collect();
+    }
+
+    static void Present(IntPtr hwnd, (IntPtr dc, IntPtr bmp, IntPtr old, int w, int h) f, int x, int y)
+    {
+        var pos = new POINT(x, y);
+        var size = new POINT(f.w, f.h);
+        var origin = new POINT(0, 0);
+        var blend = new BLENDFUNCTION { SourceConstantAlpha = 255, AlphaFormat = AC_SRC_ALPHA };
+        if (!UpdateLayeredWindow(hwnd, IntPtr.Zero, ref pos, ref size, f.dc, ref origin, 0, ref blend, ULW_ALPHA))
+            Log($"draw failed (win32 error {Marshal.GetLastWin32Error()})");
+    }
+
+    void ListenPipe()
+    {
+        var ui = Dispatcher.CurrentDispatcher;
+        new Thread(() =>
+        {
+            while (true)
+            {
+                using var server = new NamedPipeServerStream(Pipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances);
+                server.WaitForConnection();
+                Log("triggered locally");
+                ui.BeginInvoke(RunSkeleton);
+            }
+        }) { IsBackground = true }.Start();
     }
 
     async Task<Auth> GetAuth(bool force)
@@ -342,8 +361,6 @@ class Overlay(Uri page)
     [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
-    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
     [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
     [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER bi, int usage, out IntPtr bits, IntPtr section, int offset);

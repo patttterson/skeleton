@@ -18,6 +18,14 @@
     const staticToken = params.get('token');
     const reward = params.get('reward')?.toLowerCase();
 
+    const channel = 'BroadcastChannel' in window ? new BroadcastChannel('skeleton') : null;
+    if (channel) channel.onmessage = (e) => redeemed(e.data);
+
+    function redeemed(r) {
+        log(`redeemed: ${r.title}`);
+        if (!reward || r.title.toLowerCase() === reward || r.id === reward) run();
+    }
+
     async function getAuth(force = false) {
         if (key) {
             const res = await fetch(`/twitch/token?key=${encodeURIComponent(key)}${force ? '&force=1' : ''}`);
@@ -91,9 +99,9 @@
             } else if (type === 'session_reconnect') {
                 connect(msg.payload.session.reconnect_url, true);
             } else if (type === 'notification') {
-                const r = msg.payload.event.reward;
-                log(`redeemed: ${r.title}`);
-                if (!reward || r.title.toLowerCase() === reward || r.id === reward) run();
+                const { title, id } = msg.payload.event.reward;
+                redeemed({ title, id });
+                channel?.postMessage({ title, id });
             }
         };
         sock.onclose = () => {
@@ -102,6 +110,15 @@
             log('disconnected, reconnecting in 5s');
             setTimeout(() => connect(), 5000);
         };
+    }
+
+    function start() {
+        if (!key && !staticToken) return;
+        if (!channel || !navigator.locks) return connect();
+        navigator.locks.request('skeleton-eventsub', () => {
+            connect();
+            return new Promise(() => {});
+        });
     }
 
     setInterval(() => {
@@ -114,5 +131,5 @@
         }
     }, 5000);
 
-    if (key || staticToken) connect();
+    start();
 </script>

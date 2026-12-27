@@ -2,6 +2,10 @@ local ffi = require("ffi")
 ffi.cdef [[ void* ShellExecuteA(void* hwnd, const char* op, const char* file, const char* params, const char* dir, int show); ]]
 local shell32 = ffi.load("shell32")
 
+local function stop()
+    os.execute("taskkill /IM skeleton.exe /F >nul 2>&1")
+end
+
 function script_description()
     return "Starts skeleton.exe when OBS opens and closes it when OBS exits. Reload the script after changing settings."
 end
@@ -17,10 +21,11 @@ function script_load(settings)
     local exe = obslua.obs_data_get_string(settings, "exe")
     local url = obslua.obs_data_get_string(settings, "url")
     if exe ~= "" and url ~= "" then
+        stop() -- a copy left over from a crash would use up a twitch connection
         shell32.ShellExecuteA(nil, "open", exe, '"' .. url .. '"', nil, 0)
     end
 end
 
 function script_unload()
-    os.execute("taskkill /IM skeleton.exe /F >nul 2>&1")
+    stop()
 end
