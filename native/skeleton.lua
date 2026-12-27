@@ -21,7 +21,8 @@ function script_load(settings)
     local exe = obslua.obs_data_get_string(settings, "exe")
     local url = obslua.obs_data_get_string(settings, "url")
     if exe ~= "" and url ~= "" then
-        stop() -- a copy left over from a crash would use up a twitch connection
+        stop()
+        url = url:gsub("[\128-\255]", function(c) return ("%%%02X"):format(c:byte()) end)
         shell32.ShellExecuteA(nil, "open", exe, '"' .. url .. '"', nil, 0)
     end
 end
