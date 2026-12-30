@@ -6,11 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Net.WebSockets;
 using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
@@ -28,7 +24,7 @@ static class Program
         var url = args.FirstOrDefault(a => a.StartsWith("http")) ?? Environment.GetEnvironmentVariable("SKELETON_URL");
         if (url == null)
         {
-            Fail("usage: skeleton.exe \"https://[domain]/obs/redeem.html?key=...&reward=...\"");
+            Fail("usage: skeleton.exe \"https://[domain]/obs/redeem.html\"");
             return;
         }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -49,27 +45,19 @@ static class Program
     [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
 }
 
-record Auth(string AccessToken, string ClientId, string UserId);
-
 class Overlay(Uri page)
 {
     const double G = 1.2128, DX = -737.6, DY = -25.5;
-    const string EventSub = "wss://eventsub.wss.twitch.tv/ws";
 
     readonly HttpClient http = new();
     readonly System.Collections.Specialized.NameValueCollection q = HttpUtility.ParseQueryString(page.Query);
     readonly string origin = page.GetLeftPart(UriPartial.Authority);
     Pose[] poses = [];
-    ClientWebSocket? current;
-    int keepalive = 30;
 
     static void Log(string msg) => Console.WriteLine($"skeleton: {msg}");
     double Opt(string name, double def) =>
         double.TryParse(q[name], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : def;
     bool Has(string name) => q[name] != null || (q.GetValues(null)?.Contains(name) ?? false);
-    string? Key => q["key"];
-    string? Token => q["token"];
-    string? Reward => q["reward"]?.ToLowerInvariant();
 
     public async Task Start()
     {
@@ -80,15 +68,10 @@ class Overlay(Uri page)
         {
             throw new Exception("can't decode webp - install \"WebP Image Extensions\" from the Microsoft Store");
         }
-        if (Has("once")) RunSkeleton();
-        if (Key != null || Token != null)
-        {
-            _ = Connect(EventSub, false);
-            if (Sound.Any) ShowToObs();
-            var ui = Dispatcher.CurrentDispatcher;
-            _ = Task.Run(() => Local.Listen((int)Opt("port", 4477), () => ui.BeginInvoke(RunEverywhere)));
-        }
-        else if (!Has("once")) throw new Exception("url needs key= or token=");
+        if (Has("once")) { RunSkeleton(); return; }
+        if (Sound.Any) ShowToObs();
+        var ui = Dispatcher.CurrentDispatcher;
+        _ = Task.Run(() => Local.Listen((int)Opt("port", 4477), () => ui.BeginInvoke(RunEverywhere)));
     }
 
     static Pose Decode(byte[] webp)
@@ -149,7 +132,7 @@ class Overlay(Uri page)
         new Thread(() =>
         {
             Animate(images, fps * 2, () => Sound.Run(steps.Where((_, i) => i % 2 == 0).Select(s => s.frame).ToList(), fps, Opt("volume", 0.5)));
-            if (Key == null && Token == null) Application.Current.Dispatcher.BeginInvoke(() => Application.Current.Shutdown());
+            if (Has("once")) Application.Current.Dispatcher.BeginInvoke(() => Application.Current.Shutdown());
         }) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
     }
 
@@ -225,120 +208,6 @@ class Overlay(Uri page)
         Log("triggered locally");
         RunSkeleton();
         _ = Task.Run(Obs.RunSkeleton);
-    }
-
-    async Task<Auth> GetAuth(bool force)
-    {
-        if (Key != null)
-        {
-            var res = await http.GetAsync($"{origin}/twitch/token?key={Uri.EscapeDataString(Key)}{(force ? "&force=1" : "")}");
-            JsonNode? d = null;
-            try { d = JsonNode.Parse(await res.Content.ReadAsStringAsync()); } catch { }
-            if (!res.IsSuccessStatusCode) throw new Exception((string?)d?["error"] ?? $"token endpoint returned {(int)res.StatusCode}");
-            return new((string)d!["access_token"]!, (string)d["client_id"]!, (string)d["user_id"]!);
-        }
-        var req = new HttpRequestMessage(HttpMethod.Get, "https://id.twitch.tv/oauth2/validate");
-        req.Headers.TryAddWithoutValidation("Authorization", $"OAuth {Token}");
-        var v = JsonNode.Parse(await (await http.SendAsync(req)).Content.ReadAsStringAsync());
-        var userId = (string?)v?["user_id"] ?? throw new Exception("token is invalid or expired");
-        return new(Token!, (string)v!["client_id"]!, userId);
-    }
-
-    async Task Subscribe(string sessionId)
-    {
-        foreach (var force in new[] { false, true })
-        {
-            var auth = await GetAuth(force);
-            var body = new JsonObject
-            {
-                ["type"] = "channel.channel_points_custom_reward_redemption.add",
-                ["version"] = "1",
-                ["condition"] = new JsonObject { ["broadcaster_user_id"] = auth.UserId },
-                ["transport"] = new JsonObject { ["method"] = "websocket", ["session_id"] = sessionId },
-            };
-            var req = new HttpRequestMessage(HttpMethod.Post, "https://api.twitch.tv/helix/eventsub/subscriptions")
-            {
-                Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
-            };
-            req.Headers.Add("Client-Id", auth.ClientId);
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
-            var res = await http.SendAsync(req);
-            if (res.IsSuccessStatusCode) { Log("listening for channel point redemptions"); return; }
-            if ((int)res.StatusCode != 401 || Key == null) throw new Exception($"subscribe failed: {await res.Content.ReadAsStringAsync()}");
-        }
-        throw new Exception("subscribe failed after refreshing the token");
-    }
-
-    async Task Connect(string url, bool isReconnect)
-    {
-        var ws = new ClientWebSocket();
-        if (!isReconnect) current = ws;
-        try
-        {
-            using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
-                await ws.ConnectAsync(new Uri(url), cts.Token);
-            while (true)
-            {
-                var msg = JsonNode.Parse(await Receive(ws))!;
-                var type = (string?)msg["metadata"]?["message_type"];
-                var payload = msg["payload"]!;
-
-                if (type == "session_welcome")
-                {
-                    keepalive = (int?)payload["session"]?["keepalive_timeout_seconds"] ?? keepalive;
-                    if (isReconnect)
-                    {
-                        var old = current;
-                        current = ws;
-                        old?.Abort();
-                        continue;
-                    }
-                }
-                if (ws != current) continue;
-
-                if (type == "session_welcome")
-                {
-                    try { await Subscribe((string)payload["session"]!["id"]!); }
-                    catch (Exception e) { Log(e.Message); ws.Abort(); }
-                }
-                else if (type == "session_reconnect")
-                    _ = Connect((string)payload["session"]!["reconnect_url"]!, true);
-                else if (type == "notification")
-                {
-                    var r = payload["event"]!["reward"]!;
-                    var title = (string)r["title"]!;
-                    Log($"redeemed: {title}");
-                    if (Reward == null || title.ToLowerInvariant() == Reward || (string?)r["id"] == Reward) RunSkeleton();
-                }
-            }
-        }
-        catch (OperationCanceledException) when (ws == current) { Log("no keepalive, reconnecting"); }
-        catch (Exception) { }
-        finally
-        {
-            ws.Dispose();
-            if (ws == current)
-            {
-                current = null;
-                Log("disconnected, reconnecting in 5s");
-                await Task.Delay(5000);
-                _ = Connect(EventSub, false);
-            }
-        }
-    }
-
-    async Task<string> Receive(ClientWebSocket ws)
-    {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(keepalive + 10));
-        var buf = new byte[8192];
-        using var ms = new MemoryStream();
-        while (true)
-        {
-            var r = await ws.ReceiveAsync(buf, cts.Token);
-            if (r.MessageType == WebSocketMessageType.Close) throw new WebSocketException("closed");
-            ms.Write(buf, 0, r.Count);
-            if (r.EndOfMessage) return Encoding.UTF8.GetString(ms.ToArray());
-        }
     }
 
     const int WS_POPUP = unchecked((int)0x80000000), WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80,
