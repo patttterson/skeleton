@@ -25,7 +25,7 @@ It runs a skeleton whenever something on your PC requests `http://127.0.0.1:4477
 
 Stream Deck: while `skeleton.exe` is running, add a System → Website action with `http://127.0.0.1:4477/run` and tick "GET request in background".
 
-Channel points: use a bot that sees your redemptions, like [Streamer.bot](https://streamer.bot), and have it request the same address when the reward is redeemed. The skeleton itself never connects to Twitch.
+Channel points: use a bot that sees your redemptions, like [Streamer.bot](https://streamer.bot), and have it request the same address when the reward is redeemed. Add `?name=` and their username (URL-encoded) to show it above the skeleton in OBS. The skeleton itself never connects to Twitch.
 
 Open with OBS: download `skeleton.lua` from the same release, add it in OBS under Tools → Scripts, set the exe path and URL, then reload the script. It starts the app in the background with OBS and closes it when OBS exits.
 

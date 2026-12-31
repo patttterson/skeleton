@@ -71,7 +71,7 @@ class Overlay(Uri page)
         if (Has("once")) { RunSkeleton(); return; }
         if (Sound.Any) ShowToObs();
         var ui = Dispatcher.CurrentDispatcher;
-        _ = Task.Run(() => Local.Listen((int)Opt("port", 4477), () => ui.BeginInvoke(RunEverywhere)));
+        _ = Task.Run(() => Local.Listen((int)Opt("port", 4477), name => ui.BeginInvoke(() => RunEverywhere(name))));
     }
 
     static Pose Decode(byte[] webp)
@@ -203,11 +203,11 @@ class Overlay(Uri page)
     static void ShowToObs() => ShowWindow(CreateWindowEx(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
         "STATIC", "skeleton", WS_POPUP, -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero), SW_SHOWNOACTIVATE);
 
-    void RunEverywhere()
+    void RunEverywhere(string? name)
     {
         Log("triggered locally");
         RunSkeleton();
-        _ = Task.Run(Obs.RunSkeleton);
+        _ = Task.Run(() => Obs.RunSkeleton(name));
     }
 
     const int WS_POPUP = unchecked((int)0x80000000), WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80,

@@ -1,15 +1,21 @@
 <!doctype html>
 <meta charset="utf-8" />
 <title>skeleton (on demand)</title>
+<style>
+    @font-face { font-family: Papyrus; src: url(../papyrus.woff2) format("woff2"); font-display: block; }
+    body { font-family: Papyrus, sans-serif; }
+</style>
 <script type="module" src="../skeleton.min.js" data-z="0" data-chance="0"></script>
 <script type="module">
     const params = new URLSearchParams(location.search);
     const skel = document.querySelector('script[src$="skeleton.min.js"]');
     for (const [key, value] of params) skel.dataset[key] = value;
 
-    const run = () => window.runSkeleton?.();
+    document.fonts.load('64px Papyrus');
 
-    window.addEventListener('skeleton', run);
+    const run = (name) => window.runSkeleton?.(name);
 
-    if (params.has('once')) run();
+    window.addEventListener('skeleton', (e) => run(e.detail?.name));
+
+    if (params.has('once')) run(params.get('name'));
 </script>

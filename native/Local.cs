@@ -5,10 +5,11 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web;
 
 static class Local
 {
-    public static async Task Listen(int port, Action run)
+    public static async Task Listen(int port, Action<string?> run)
     {
         var listener = new TcpListener(IPAddress.Loopback, port);
         try { listener.Start(); }
@@ -20,7 +21,7 @@ static class Local
         }
     }
 
-    static async Task Handle(TcpClient client, Action run)
+    static async Task Handle(TcpClient client, Action<string?> run)
     {
         try
         {
@@ -34,8 +35,9 @@ static class Local
                 while (await reader.ReadLineAsync(cts.Token) is { Length: > 0 } header)
                     fromSite |= header.Replace(" ", "").Equals("sec-fetch-site:cross-site", StringComparison.OrdinalIgnoreCase);
 
-                var ok = request?.StartsWith("GET /run ") == true && !fromSite;
-                if (ok) run();
+                var target = request?.Split(' ') is ["GET", var t, ..] ? t.Split('?', 2) : [""];
+                var ok = target[0] == "/run" && !fromSite;
+                if (ok) run(target.Length > 1 ? HttpUtility.ParseQueryString(target[1])["name"] : null);
                 var status = ok ? "204 No Content" : fromSite ? "403 Forbidden" : "404 Not Found";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n{(ok ? "" : "Content-Length: 0\r\n")}Connection: close\r\n\r\n"), cts.Token);
             }

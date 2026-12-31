@@ -33,12 +33,40 @@ function planRun(W, V) {
 		const sk = (gk - 1) / (G - 1);
 		const at = { scale: s * gk, x: ox + s * DX * sk, y: oy + s * DY * sk };
 		const next = seq[t + 1]?.[0];
-		if (!next) return [{ img: frames[i], ...at }];
-		return [{ img: frames[i], ...at }, { img: mids[next < i ? 0 : i], ...at }];
+		const still = { img: frames[i], ...at, head: headAt(i, at) };
+		if (!next) return [still];
+		return [still, { img: mids[next < i ? 0 : i], ...at, head: headAt(i + 0.5, at) }];
 	});
 }
 
-function runSkeleton() {
+// a smooth line just above the skull. it hits the same spot at 14 and 24, where the run loops
+function headAt(i, { scale, x, y }) {
+	const t = i - 14;
+	return {
+		x: x + scale * (815 - (t < 0 ? 45 : 56.4) * t),
+		y: y + scale * (26 - (t < 0 ? Math.max(t, -6) * 3 : t * 2)),
+		scale: scale * G ** Math.max(0, t / 10),
+	};
+}
+
+function nameTag(name) {
+	const tag = document.createElement('div');
+	tag.textContent = name;
+	tag.style.cssText = `position:fixed;top:0;left:0;z-index:${opt('z', -10)};white-space:pre;pointer-events:none;color:#fff;font-size:64px;line-height:1.2;-webkit-text-stroke:10px #000;paint-order:stroke fill;transform-origin:0 0;visibility:hidden`;
+	document.body.append(tag);
+	const w = tag.offsetWidth;
+	const h = tag.offsetHeight;
+	return {
+		move({ x, y, scale }) {
+			const s = Math.min(scale, (innerWidth * 0.8) / w);
+			tag.style.transform = `translate(${x - (w * s) / 2}px, ${Math.max(0, y - h * s)}px) scale(${s})`;
+			tag.style.visibility = 'visible';
+		},
+		remove: () => tag.remove(),
+	};
+}
+
+function runSkeleton(name) {
 	const steps = planRun(innerWidth, innerHeight);
 	const canvas = document.createElement('canvas');
 	canvas.width = 1280;
@@ -48,15 +76,20 @@ function runSkeleton() {
 	const rate = (opt('fps', 40) * 2) / 1000;
 	let start;
 	let last = -1;
+	const tag = name ? nameTag(name) : null;
 	const draw = (now) => {
 		start ??= now;
 		const tick = Math.round((now - start) * rate);
-		if (tick >= steps.length) return canvas.remove();
+		if (tick >= steps.length) {
+			tag?.remove();
+			return canvas.remove();
+		}
 		if (tick !== last) {
-			const { img, x, y, scale } = steps[(last = tick)];
+			const { img, x, y, scale, head } = steps[(last = tick)];
 			ctx.clearRect(0, 0, 1280, 530);
 			if (img.complete && img.naturalWidth) ctx.drawImage(img, 0, 0);
 			canvas.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+			tag?.move(head);
 		}
 		requestAnimationFrame(draw);
 	};
