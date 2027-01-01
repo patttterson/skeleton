@@ -13,7 +13,7 @@
 
     document.fonts.load('64px Papyrus');
 
-    const run = (name) => window.runSkeleton?.(name, color);
+    const run = (name, color) => window.runSkeleton?.(name, color);
 
     window.addEventListener('skeleton', (e) => run(e.detail?.name, e.detail?.color));
 
