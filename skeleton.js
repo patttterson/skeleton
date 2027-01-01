@@ -49,10 +49,11 @@ function headAt(i, { scale, x, y }) {
 	};
 }
 
-function nameTag(name) {
+function nameTag(name, color) {
 	const tag = document.createElement('div');
 	tag.textContent = name;
 	tag.style.cssText = `position:fixed;top:0;left:0;z-index:${opt('z', -10)};white-space:pre;pointer-events:none;color:#fff;font-size:64px;line-height:1.2;-webkit-text-stroke:10px #000;paint-order:stroke fill;transform-origin:0 0;visibility:hidden`;
+	if (color) tag.style.color = color;
 	document.body.append(tag);
 	const w = tag.offsetWidth;
 	const h = tag.offsetHeight;
@@ -66,7 +67,7 @@ function nameTag(name) {
 	};
 }
 
-function runSkeleton(name) {
+function runSkeleton(name, color) {
 	const steps = planRun(innerWidth, innerHeight);
 	const canvas = document.createElement('canvas');
 	canvas.width = 1280;
@@ -76,7 +77,7 @@ function runSkeleton(name) {
 	const rate = (opt('fps', 40) * 2) / 1000;
 	let start;
 	let last = -1;
-	const tag = name ? nameTag(name) : null;
+	const tag = name ? nameTag(name, color) : null;
 	const draw = (now) => {
 		start ??= now;
 		const tick = Math.round((now - start) * rate);

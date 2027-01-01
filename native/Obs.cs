@@ -12,7 +12,7 @@ static class Obs
     static readonly string Config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "obs-studio", "plugin_config", "obs-websocket", "config.json");
 
-    public static async Task RunSkeleton(string? name)
+    public static async Task RunSkeleton(string? name, string? color)
     {
         try
         {
@@ -36,7 +36,7 @@ static class Obs
                 {
                     ["vendorName"] = "obs-browser",
                     ["requestType"] = "emit_event",
-                    ["requestData"] = new JsonObject { ["event_name"] = "skeleton", ["event_data"] = new JsonObject { ["name"] = name } },
+                    ["requestData"] = new JsonObject { ["event_name"] = "skeleton", ["event_data"] = new JsonObject { ["name"] = name, ["color"] = color } },
                 },
             }, cts.Token);
             var status = (await Receive(ws, cts.Token))["d"]!["requestStatus"]!;

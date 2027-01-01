@@ -15,7 +15,7 @@
 
     const run = (name) => window.runSkeleton?.(name);
 
-    window.addEventListener('skeleton', (e) => run(e.detail?.name));
+    window.addEventListener('skeleton', (e) => run(e.detail?.name, e.detail?.color));
 
     if (params.has('once')) run(params.get('name'));
 </script>

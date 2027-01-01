@@ -9,7 +9,7 @@ using System.Web;
 
 static class Local
 {
-    public static async Task Listen(int port, Action<string?> run)
+    public static async Task Listen(int port, Action<string?, string?> run)
     {
         var listener = new TcpListener(IPAddress.Loopback, port);
         try { listener.Start(); }
@@ -21,7 +21,7 @@ static class Local
         }
     }
 
-    static async Task Handle(TcpClient client, Action<string?> run)
+    static async Task Handle(TcpClient client, Action<string?, string?> run)
     {
         try
         {
@@ -37,7 +37,8 @@ static class Local
 
                 var target = request?.Split(' ') is ["GET", var t, ..] ? t.Split('?', 2) : [""];
                 var ok = target[0] == "/run" && !fromSite;
-                if (ok) run(target.Length > 1 ? HttpUtility.ParseQueryString(target[1])["name"] : null);
+                var query = HttpUtility.ParseQueryString(target.Length > 1 ? target[1] : "");
+                if (ok) run(query["name"], query["color"]);
                 var status = ok ? "204 No Content" : fromSite ? "403 Forbidden" : "404 Not Found";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n{(ok ? "" : "Content-Length: 0\r\n")}Connection: close\r\n\r\n"), cts.Token);
             }
